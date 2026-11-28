@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Unit and CLI tests
+        run: python -m unittest discover -v
+      - name: Install package
+        run: python -m pip install .
+      - name: Clean project exits zero
+        run: papercheck lint tests/fixtures/clean/main.tex
+      - name: Intentional-fault project exits one with expected diagnostics
+        run: |
+          set +e
+          papercheck lint tests/fixtures/paper/main.tex > /tmp/lint.txt
+          code=$?
+          set -e
+          if [ "$code" -ne 1 ]; then echo "expected exit 1, got $code"; exit 1; fi
+          grep -q 'main.tex:8: error: UNDEFINED_CITE' /tmp/lint.txt
+          grep -q 'sections/methods.tex:8: warning: UNREFERENCED_LABEL' /tmp/lint.txt
+      - name: Optional DOI verification stays honest when offline
+        run: |
+          papercheck lint tests/fixtures/clean/main.tex --verify-doi --offline \
+            --cache-file /tmp/papercheck-cache.json > /tmp/doi.txt || true
+          grep -q 'DOI_UNVERIFIED' /tmp/doi.txt
