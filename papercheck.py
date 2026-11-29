@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import os
+import math
 import re
 import sys
 import time
@@ -22,9 +22,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 EXIT_OK = 0
 EXIT_FINDINGS = 1
 EXIT_ERROR = 2
@@ -108,6 +108,14 @@ def line_of(text: str, position: int) -> int:
     return text.count("\n", 0, position) + 1
 
 
+def safe_relative(path: Path, root: Path) -> str:
+    """Render a path relative to root when possible, never crash on outside paths."""
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
+
 def split_keys(argument: str) -> List[str]:
     return [part.strip() for part in argument.split(",") if part.strip()]
 
@@ -159,7 +167,7 @@ def scan_project(main_path: Path) -> Project:
                 "cannot read file: %s" % (exc.strerror or "error")))
             return
         cleaned = strip_comments(raw)
-        rel = str(resolved.relative_to(root)) if resolved.is_relative_to(root) else str(resolved)
+        rel = safe_relative(resolved, root)
         project.tex_files.append(resolved)
         for match in COMMAND_RE.finditer(cleaned):
             command, argument = match.group("cmd"), match.group("arg")
@@ -264,7 +272,8 @@ def _split_fields(body: str) -> List[str]:
     return parts
 
 
-def parse_bib(path: Path, root: Path) -> List[BibEntry]:
+def parse_bib(path: Path, root: Path,
+              diagnostics: Optional[List[Diagnostic]] = None) -> List[BibEntry]:
     raw = path.read_text(encoding="utf-8", errors="replace")
     text = strip_bib_comments(raw)
     entries: List[BibEntry] = []
@@ -273,9 +282,17 @@ def parse_bib(path: Path, root: Path) -> List[BibEntry]:
         open_brace = match.end() - 1
         close_brace = _matching_brace(text, open_brace)
         if close_brace == -1:
+            if diagnostics is not None:
+                diagnostics.append(Diagnostic(
+                    rel, line_of(text, match.start()), "warning",
+                    "MALFORMED_BIB_ENTRY", "unterminated bibliography entry"))
             continue
         body = text[open_brace + 1:close_brace]
         if "," not in body:
+            if diagnostics is not None:
+                diagnostics.append(Diagnostic(
+                    rel, line_of(text, match.start()), "warning",
+                    "MALFORMED_BIB_ENTRY", "bibliography entry has no fields"))
             continue
         key, field_text = body.split(",", 1)
         key = key.strip()
@@ -380,10 +397,13 @@ def verify_one(entry: BibEntry, cache: Dict[str, Any], offline: bool,
                         ("openalex", OPENALEX_URL + urllib.parse.quote(normalized, safe=""))):
         data, error = _fetch_json(url, timeout)
         if data:
-            payload, best_source = data, source
-            best_title = _remote_title(data, source)
-            break
-        findings.append("%s:%s" % (source, error))
+            candidate_title = _remote_title(data, source)
+            if candidate_title:
+                payload, best_source, best_title = data, source, candidate_title
+                break
+            findings.append("%s:empty_title" % source)
+        else:
+            findings.append("%s:%s" % (source, error))
     if payload is None:
         status = "NOT_FOUND" if any(item.endswith(":http_404") for item in findings) \
             else "UNAVAILABLE"
@@ -472,12 +492,24 @@ def lint(project: Project, verify_doi: bool = False, cache_file: Optional[Path] 
                                           "reference '%s' has no matching \\label" % key))
 
     entries: List[BibEntry] = []
+    bib_diagnostics: List[Diagnostic] = []
     for bib in project.bib_files:
         try:
-            entries.extend(parse_bib(bib, project.root))
+            entries.extend(parse_bib(bib, project.root, bib_diagnostics))
         except OSError as exc:
             diagnostics.append(Diagnostic(str(bib), 1, "error", "UNREADABLE_BIB",
                                           "cannot read: %s" % (exc.strerror or "error")))
+    diagnostics.extend(bib_diagnostics)
+    seen_keys: Dict[str, BibEntry] = {}
+    for entry in entries:
+        if entry.key in seen_keys:
+            first = seen_keys[entry.key]
+            diagnostics.append(Diagnostic(
+                entry.file, entry.line, "error", "DUPLICATE_BIB_KEY",
+                "citation key '%s' is defined more than once (first at %s:%d)" % (
+                    entry.key, first.file, first.line)))
+        else:
+            seen_keys[entry.key] = entry
     bib_keys = {entry.key for entry in entries}
     cited = {key for key, _, _ in project.cites}
     if project.cites and not project.bib_files:
@@ -487,7 +519,6 @@ def lint(project: Project, verify_doi: bool = False, cache_file: Optional[Path] 
         if bib_keys and key not in bib_keys:
             diagnostics.append(Diagnostic(file, line, "error", "UNDEFINED_CITE",
                                           "citation '%s' is not in any loaded .bib file" % key))
-    used_bib = {entry.key for entry in entries if entry.key in cited}
     for entry in entries:
         if entry.key not in cited:
             diagnostics.append(Diagnostic(entry.file, entry.line, "warning", "UNUSED_BIB_ENTRY",
@@ -516,7 +547,7 @@ def lint(project: Project, verify_doi: bool = False, cache_file: Optional[Path] 
     errors = sum(1 for item in diagnostics if item.severity == "error")
     return {"tool": "papercheck", "version": __version__,
             "checked_at": datetime.now(timezone.utc).isoformat(),
-            "root": str(project.root), "tex_files": [str(p.relative_to(project.root)) for p in project.tex_files],
+            "root": str(project.root), "tex_files": [safe_relative(p, project.root) for p in project.tex_files],
             "bib_files": [str(p.relative_to(project.root)) for p in project.bib_files],
             "labels": len(project.labels), "citations": len(project.cites),
             "errors": errors, "warnings": len(diagnostics) - errors,
@@ -560,6 +591,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if not math.isfinite(args.timeout) or args.timeout <= 0:
+            raise PapercheckError("--timeout must be a finite positive number")
+        if args.workers < 1:
+            raise PapercheckError("--workers must be at least 1")
         project = scan_project(Path(args.main_tex))
         report = lint(project, args.verify_doi,
                       Path(args.cache_file) if args.cache_file else cache_path(),

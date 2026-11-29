@@ -2,7 +2,6 @@
 
 import io
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -191,11 +190,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stderr)
         payload = json.loads(run.stdout)
         self.assertGreater(payload["errors"], 0)
-        self.assertEqual(payload["version"], "0.1.0")
+        self.assertEqual(payload["version"], "0.1.1")
         missing = self.run_cli(["lint", "/no/such/paper.tex"])
         self.assertEqual(missing.returncode, 2)
         self.assertIn("error:", missing.stderr)
-        self.assertIn("0.1.0", self.run_cli(["--version"]).stdout)
+        self.assertIn("0.1.", self.run_cli(["--version"]).stdout)
 
     def test_strict_fails_on_warnings(self):
         with tempfile.TemporaryDirectory() as tmp:

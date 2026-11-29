@@ -1,13 +1,13 @@
 # papercheck
 
-Pre-submission LaTeX & BibTeX linter that catches AI-hallucinated citations, unreferenced figures, and broken cross-refs.
+Pre-submission LaTeX & BibTeX linter that flags broken cross-references, unresolved citations, unreferenced figures and malformed bibliography entries. DOI checks are advisory and require manual confirmation.
 
 Runs in under 10 seconds to set up: `pipx install .` or `python3 papercheck.py`. No TeX Live, no compiler, no config file. It parses your `.tex` tree directly and reports `file:line` diagnostics a panicked grad student can act on immediately.
 
 ## What it finds
 
 - Undefined `\ref` / `\cref` / `\autoref` keys, duplicate `\label`s, and `fig:` / `tab:` labels nobody references
-- Undefined `\cite` keys against every loaded `.bib` file, plus bibliography entries never cited
+- Undefined `\cite` keys against every loaded `.bib` file, duplicate keys, malformed entries, plus bibliography entries never cited
 - Missing `\input{}` / `\include{}` targets and missing `\bibliography{}` files across nested folders
 - Missing `\includegraphics` files and orphaned image files
 - Commented-out traps are ignored: `% \cite{ghost}` and `\begin{verbatim}` blocks never produce findings
@@ -56,12 +56,12 @@ Paths and line numbers come from the nested file where the command actually appe
 
 ## DOI verification — honest classifications
 
-`--verify-doi` queries CrossRef first, then OpenAlex, concurrently with bounded workers and a 5-second timeout. Results are cached for 7 days in `~/.cache/papercheck/doi-cache.json`.
+`--verify-doi` queries CrossRef first, then OpenAlex, for each DOI, with bounded workers across entries and a 5-second timeout. Results are cached for 7 days in `~/.cache/papercheck/doi-cache.json`.
 
 | Result | Severity | Meaning |
 |---|---|---|
 | `VERIFIED` | — | DOI resolved and title similarity ≥ 0.62 |
-| `DOI_TITLE_MISMATCH` | error | DOI resolves to a different title — likely a hallucinated citation |
+| `DOI_TITLE_MISMATCH` | error | DOI resolves to a different title — check the reference manually; not proof of fabrication |
 | `DOI_NOT_FOUND` | error | Both APIs return 404 — verify manually |
 | `DOI_INVALID` | error | DOI does not match `10.NNNN/...` |
 | `DOI_UNVERIFIED` | warning | Network unavailable or `--offline` without a cache entry — inconclusive, never called fake |
@@ -97,10 +97,16 @@ Individuals run the CLI free. A shared bibliography dashboard, collaborative hyg
 ## Tests
 
 ```bash
-python3 -m unittest discover -v   # 21 tests: comment traps, recursive includes,
-                                  # file:line accuracy, duplicate labels, bib parsing,
-                                  # DOI verify/mismatch/404/offline/cache, CLI exit codes
+python3 -m pip install -e '.[dev]'
+python3 -m unittest discover -v   # 30 tests: parsing, refs, DOI classifications,
+                                  # adversarial inputs, property-based fuzzing, CLI exit codes
+python3 -m ruff check .
 ```
+
+## Project documentation
+
+- [Engineering audit](ENGINEERING_AUDIT.md), [Security audit](SECURITY_AUDIT.md), [Test report](TEST_REPORT.md), [Real-world validation](REAL_WORLD_VALIDATION.md)
+- [Changelog](CHANGELOG.md), [Release checklist](RELEASE_CHECKLIST.md), [Contributing](CONTRIBUTING.md), [Security policy](SECURITY.md)
 
 ## License
 
