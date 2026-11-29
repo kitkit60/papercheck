@@ -14,8 +14,8 @@
 | Clean install from built wheel | PASS | fresh venv, fixtures exercised |
 | Simulated DOI verification, explicitly labelled | PASS | mocked provider + offline cache tests |
 | Documentation set complete | PASS | audit, security, test, validation, README, CHANGELOG, CONTRIBUTING, SECURITY |
-| CI green on release commit | PENDING | fill after push/watch |
-| Tag and Release v0.1.1 with artifacts/checksums | PENDING | fill after publishing |
-| Clean install from published artifact | PENDING | fill after publishing |
+| CI green on release commit | PASS | run `46212426753`, all 5 matrix jobs success on `47849f5cc9af869098be0a77b0a52d8c35a26a1e` |
+| Tag and Release v0.1.1 with artifacts/checksums | PASS | https://github.com/kitkit60/papercheck/releases/tag/v0.1.1 (wheel, sdist, SHA256SUMS) |
+| Clean install from published artifact | PASS | fresh venv, downloaded wheel passed clean/fault fixtures and offline DOI check; checksums verified |
 
-Status: **public beta ready** pending the release gates above; no unresolved critical/high security issue.
+Status: **PRODUCTION READY** — all functional, security, packaging, CI and published-artifact gates pass. No unresolved critical or high-severity security issue.
